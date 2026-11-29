@@ -1,0 +1,21 @@
+# Builds the MkDocs documentation strictly (broken links and missing snippet
+# files fail the build). Publishing happens on GitHub Pages only, see
+# .github/workflows/docs.yml.
+when:
+  - event: pull_request
+    path:
+      include: ['docs/**', 'mkdocs.yml', 'requirements-docs.txt', 'reference-daemon/**']
+      exclude: ['reference-daemon/**/*.rs']
+  - event: push
+    branch: main
+    path:
+      include: ['docs/**', 'mkdocs.yml', 'requirements-docs.txt', 'reference-daemon/**']
+      exclude: ['reference-daemon/**/*.rs']
+  - event: manual
+
+steps:
+  - name: docs
+    image: python:3.13-slim
+    commands:
+      - pip install --no-cache-dir -r requirements-docs.txt
+      - mkdocs build --strict

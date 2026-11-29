@@ -1,0 +1,117 @@
+site_name: pubsec documentation
+site_description: ActivityPub Threat Intelligence (AP-TI) — federated abuse data, no central authority
+site_url: https://netzbegruenung.github.io/activitypub-threat-intelligence/
+repo_url: https://github.com/netzbegruenung/activitypub-threat-intelligence
+repo_name: netzbegruenung/activitypub-threat-intelligence
+edit_uri: edit/main/docs/
+copyright: Apache License 2.0
+
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn
+
+theme:
+  name: material
+  language: en
+  icon:
+    repo: fontawesome/brands/github
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue grey
+      accent: deep orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue grey
+      accent: deep orange
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - navigation.instant
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - content.action.edit
+    - toc.follow
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Home:
+      - index.md
+      - Concepts: concepts.md
+      - Getting started: getting-started.md
+  - Deployment on Debian:
+      - deployment/index.md
+      - Requirements: deployment/requirements.md
+      - Package repository: deployment/repository.md
+      - Reverse proxy and TLS: deployment/reverse-proxy.md
+      - Configure pubsecd: deployment/pubsecd.md
+      - Federation and trust: deployment/federation.md
+      - Connectors: deployment/connectors.md
+      - Several servers: deployment/multi-server.md
+      - Running a hub: deployment/hub.md
+      - Operations: deployment/operations.md
+      - Hardening: deployment/hardening.md
+      - Docker: deployment/docker.md
+  - Components:
+      - components/index.md
+      - pubsecd: components/pubsecd.md
+      - pubsec-tui: components/pubsec-tui.md
+      - pubsec-fail2ban: components/pubsec-fail2ban.md
+      - pubsec-rspamd: components/pubsec-rspamd.md
+      - pubsec-allowlist: components/pubsec-allowlist.md
+      - pubsec-dashboard: components/pubsec-dashboard.md
+      - pubsec-statsd: components/pubsec-statsd.md
+  - Reference:
+      - reference/index.md
+      - Configuration files: reference/configuration.md
+      - REST API: reference/rest-api.md
+      - ActivityPub endpoints: reference/activitypub.md
+      - Audit log: reference/audit-log.md
+      - Protocol specification: reference/protocol.md
+  - Development:
+      - development/index.md
+      - Building: development/building.md
+      - Tests: development/testing.md
+      - Spec to code: development/architecture.md
+      - Limitations: development/limitations.md
+      - Documentation: development/documentation.md
