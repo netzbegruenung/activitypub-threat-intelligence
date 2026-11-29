@@ -1,165 +1,81 @@
-# ActivityPub Threat Intelligence (AP-TI)
+# pubsec — ActivityPub Threat Intelligence
 
-AP-TI lets you share threat intelligence with peers over ActivityPub.
-The shared observables are IP addresses, prefixes and domains linked to abuse
-such as SSH brute force, spam, scanning or command-and-control.
+[![Documentation](https://img.shields.io/badge/docs-netzbegruenung.github.io-blue)](https://netzbegruenung.github.io/activitypub-threat-intelligence/)
+[![test](https://github.com/netzbegruenung/activitypub-threat-intelligence/actions/workflows/test.yml/badge.svg)](https://github.com/netzbegruenung/activitypub-threat-intelligence/actions/workflows/test.yml)
+
+**Federated abuse data, no central authority.**
+
+📖 **Documentation: <https://netzbegruenung.github.io/activitypub-threat-intelligence/>**
+
+Your fail2ban already knows which addresses attack you, and so does everyone
+else's. pubsec shares those observations over ActivityPub, both between your
+own servers and with other operators. The shared observables are IP
+addresses, prefixes and domains linked to SSH brute force, spam, scanning or
+command-and-control. Every operator combines what it receives into its own
+**active list**, which its firewall, fail2ban or Rspamd enforces.
+
+![The active list in pubsec-tui: each listed address with its behaviour, expiry, TLP, support and dispute weights, and the operators that reported it](docs/Observables.png)
 
 ## Core ideas
 
-- **Evidence types.** Publishers share *Sightings* (first-hand observations),
-  *ThreatIndicators* (curated claims with a validity period) and *Opinions*
-  (agreement, disagreement or allowlisting). The terms follow STIX 2.1, so
-  aggregators can map them directly to STIX/TAXII.
-- **Nothing is listed forever.** All evidence ages out. Peers cannot set
-  expiry for others: each consumer computes an *effective expiry* from fresh
-  evidence under its own trust policy.
-- **Local trust policy.** Following an actor does not mean trusting it.
-  Consumers set trust and weights per operator and behaviour. Sightings
-  activate an observable only when a weighted quorum of trusted operators
-  reports it. Trusted disagreement or allowlist entries can suspend it.
-- **TLP-aware sharing.** Every object has a Traffic Light Protocol level
-  (CLEAR, GREEN, AMBER, AMBER+STRICT). The level decides how the object is
-  addressed and who may fetch it.
-- **Hardened against abuse.** The spec covers poisoning, Sybil attacks,
-  replay, origin checks and special-purpose addresses, and adds privacy
-  guidance for personal data such as IP addresses.
+- **Nothing is listed forever.** Every piece of evidence ages out. Peers
+  can't set expiry for others: each consumer computes an *effective expiry*
+  from fresh evidence under its own trust policy.
+- **Following is not trusting.** You decide per operator, and optionally per
+  behaviour, whose evidence counts and how much.
+- **Quorum.** An observable is listed only once enough trusted operators
+  report it. One partner alone can't put an address on your firewall unless
+  you allow it.
+- **TLP-aware sharing.** Every object carries a Traffic Light Protocol level
+  (CLEAR, GREEN, AMBER, AMBER+STRICT) that decides who may see it.
+- **Standard vocabulary.** Publishers share *Sightings*, *ThreatIndicators*
+  and *Opinions*, aligned with STIX 2.1, so aggregators can map them to
+  STIX/TAXII.
+- **Hardened against abuse.** The specification covers poisoning, Sybil
+  attacks, replay, origin checks, special-purpose addresses and privacy.
 
-Enforcement points (firewalls, fail2ban, DNS RPZ and so on) never use
-ActivityPub themselves. They read an aggregator's exported active list.
+## How it works
 
-## Sharing observables between organisations
+1. Local sensors such as fail2ban or Rspamd push observations to `pubsecd`.
+2. `pubsecd` batches them into Sightings and federates them to its followers
+   over ActivityPub.
+3. `pubsecd` combines its own evidence with trusted peer evidence into an
+   active list.
+4. Enforcement tools pull that list. They never speak ActivityPub themselves.
 
-Every receiving organisation decides on its own how much weight the evidence
-of each peer carries. The rules are in Sections 5.2, 7 and 8 of the
-[spec](proposal.md). The [`config.example.toml`](reference-daemon/config.example.toml)
-names used by the reference daemon are given in brackets.
+A public hub at `stats.pubsec.net` lets new nodes connect without arranging
+peers first, and publishes [aggregate statistics](https://stats.pubsec.net/).
 
-### Trust and weights
+## Components
 
-Trust and weight are set per **operator** (the organisation behind one or more
-actors), not per actor. They can also be set per behaviour, for example to
-trust a partner for `ssh-bruteforce` but not for `smtp-spam`.
-
-- **Trust** (`trusted`, default `false`). Evidence from untrusted operators
-  never affects the active list. The reference daemon puts it in a review
-  queue instead. Following a peer only means receiving its evidence. It does
-  not mean trusting it.
-- **Weight** (`weight`, default 1, must be ≥ 0). This is how much a trusted
-  operator counts towards the quorum and in disputes. An operator counts
-  once, however many Sightings or actors it has. Weight 0 means the operator
-  is trusted but counts for nothing in the quorum or in disputes. Its
-  Indicators and allowlist entries still apply.
-- **Own organisation.** The daemon always trusts its own sensors, with weight
-  `local_weight` (default 2).
-
-### Quorum
-
-*Sightings* (raw observations) list an observable only when enough trusted
-operators report it. *ThreatIndicators* from a trusted operator do not need a
-quorum. They stay listed until their own `validUntil`, but never longer than
-the maximum evidence age M.
-
-- **Threshold `k`** (`default_k`, or `k` per behaviour, default 2). The summed
-  weight of operators with recent Sightings must reach at least `k`. With
-  `k = "off"`, Sightings never list an observable alone and only Indicators
-  do. The example config uses this for `command-and-control`.
-- **Expiry.** Sort the operators by their latest `lastSeen`, newest first, and
-  add up their weights. The `lastSeen` of the operator at which the sum
-  reaches `k` is the quorum time L. The entry expires at L + min(T, M), where
-  T is the Sighting TTL and M the maximum evidence age of the behaviour.
-  Nobody else can extend an expiry. Once trusted operators stop reporting an
-  observable, it drops off the list.
-- **Disputes.** Trusted `disagree` or `strongly-disagree` Opinions add up to a
-  dispute weight D. Supporting operators (valid indicator, Sighting within T,
-  `agree` Opinion) add up to a support weight S. If D > 0 the entry is
-  flagged for review. If D ≥ S it is suspended. A trusted allowlist entry
-  always suspends it.
-
-Example with `k = 2`, `local_weight = 2` and two partners at weight 1:
-
-| Who reports `45.13.7.9` for `ssh-bruteforce` | Summed weight | Listed? |
-|---|---|---|
-| Partner A only | 1 | No |
-| Partners A and B | 2 | Yes, until the older of their two `lastSeen` + T |
-| Own sensors only | 2 | Yes. Set `local_weight` below `k` to require peer confirmation. |
-| Partner A with weight 2 | 2 | Yes. A weight equal to `k` lets one operator list observables alone. |
-
-High weights and `k = 1` make a single compromised operator enough to list
-observables. Keep weights below `k` unless you trust that operator to act
-alone.
-
-### TLP
-
-Every evidence object carries a [TLP 2.0](https://www.first.org/tlp/) level.
-The publisher sets it (`default_tlp`, or `tlp` per behaviour; default
-`green`). A local sensor can also request a TLP per observation, e.g.
-`pubsec-rspamd` for sending IPs and spam domains separately. The level decides
-how the object is delivered and who can fetch it:
-
-| TLP | Delivered to / readable by |
+| Package | What it does |
 |---|---|
-| `clear` | Anyone. May be addressed to the public collection. |
-| `green` | Followers only. The daemon approves follow requests manually by default. |
-| `amber`, `amber+strict` | Only the named recipient actors configured when the object was first published. Its later `Update`s and `Delete` go to the same recipients. |
-| `red` | Never shared over AP-TI. |
+| `pubsecd` | The daemon: federation, storage, REST API, plus `pubsec-tui` to administer it |
+| `pubsec-fail2ban` | Reports fail2ban bans, and writes the active list back for fail2ban to ban from |
+| `pubsec-rspamd` | Reports spam sources from Rspamd and serves the active list back as multimaps |
+| `pubsec-allowlist` | Keeps the allowlist in sync with a hand-edited file |
+| `pubsec-dashboard` | Renders a static world map of where findings come from |
+| `pubsec-statsd` | Publishes aggregate statistics over a hub's TLP:CLEAR dataset |
 
-- Objects above `clear` need a signed fetch. The publisher returns only
-  objects the requesting actor is allowed to see.
-- Receivers must not `Announce` or re-share evidence beyond its TLP. The
-  reference daemon publishes only its own observations and never peer
-  evidence.
-- A Sighting that confirms an indicator (`indicatorRefs`) must not have a
-  less restrictive TLP than that indicator. The daemon drops Sightings that
-  break this rule.
-- On the active list, each entry carries the most restrictive TLP of the
-  evidence that supports it (indicators, Sightings and `agree` Opinions).
-  API tokens have a `max_tlp`, and entries above it are left out. For example, an enforcement tool whose token allows only
-  `green` never gets an entry that rests on `amber` evidence.
-- The spec recommends `green` or stricter for scan, brute-force, spam and
-  DDoS sources, so that attackers are not warned that they were detected.
+The reference implementation is written in Rust and lives in
+[`reference-daemon/`](reference-daemon/).
 
-## Repository layout
+## Getting started
 
-| Path | Contents |
-|---|---|
-| [`proposal.md`](proposal.md) | The protocol specification (Internet-Draft style, *draft-activitypub-threatintel-00*): data model, publication, lifecycle, effective-expiry algorithm, trust, security and privacy. |
-| [`reference-daemon/`](reference-daemon/) | Rust reference implementation following the deployment model in Appendix D of the spec. |
-| `.github/workflows/`, `.woodpecker/` | CI: formatting and tests on every change; release binaries for tags of the form `vYYYY.MM.N`. |
+Debian 12 and 13 (amd64) packages are available from
+[repo.pubsec.net](https://repo.pubsec.net/debian/). The quick install is on
+[pubsec.net](https://pubsec.net).
 
-## Reference implementation
+## Documentation
 
-The [`reference-daemon`](reference-daemon/) Cargo workspace contains:
+**[netzbegruenung.github.io/activitypub-threat-intelligence](https://netzbegruenung.github.io/activitypub-threat-intelligence/)**
 
-| Component | Role |
-|---|---|
-| `pubsec-core` | Library: data model, normalisation, trust policy and effective-expiry engine. No I/O. |
-| `pubsecd` | Daemon: ActivityPub federation, SQLite storage, internal REST API for sensors and enforcement, management control socket. |
-| `pubsec-tui` | Terminal UI for following peers, setting trust, working through the review queue and managing allowlists. |
-| `pubsec-fail2ban` | Connector: reports fail2ban bans to `pubsecd` and writes the active list back to files that fail2ban bans from. |
-| `pubsec-allowlist` | Connector: keeps the local allowlist in sync with a hand-edited text file (append or source-of-truth mode). |
-| `pubsec-rspamd` | Connector: reports IPs and SPF-authenticated envelope-from domains that keep sending spam according to Rspamd to `pubsecd` (with a separate TLP for each), and serves the active list to Rspamd as multimap files (IPs, URL and sender domains). |
-| `pubsec-dashboard` | Tool: renders a static HTML world map of where findings come from (GeoIP), with a time slider and filters for behaviour and own vs. federated evidence. |
-| `pubsec-statsd` | Connector: publishes aggregate statistics over a hub's dataset — a statistics page (no individual observables) and a JSON directory of the hub's connected nodes. |
+- [Concepts](https://netzbegruenung.github.io/activitypub-threat-intelligence/concepts/): trust, weights, quorum and TLP in detail
+- [Deployment on Debian](https://netzbegruenung.github.io/activitypub-threat-intelligence/deployment/): reverse proxy, configuration, connectors, hub, operations and hardening
+- [Components](https://netzbegruenung.github.io/activitypub-threat-intelligence/components/) and [Reference](https://netzbegruenung.github.io/activitypub-threat-intelligence/reference/): every tool, config file, the REST API and the ActivityPub endpoints
+- [Protocol specification](docs/reference/protocol.md) (*draft-activitypub-threatintel-00*)
 
-A typical deployment works like this:
-
-1. Local sensors (for example fail2ban) push observations to `pubsecd`.
-2. `pubsecd` batches them into Sightings and federates them to followers.
-3. `pubsecd` combines its own evidence with trusted peer evidence into an active
-   list.
-4. Enforcement tools pull that list.
-
-To get started:
-
-```sh
-cd reference-daemon
-cargo build --release
-cargo test --workspace
-```
-
-See [`reference-daemon/README.md`](reference-daemon/README.md) for
-configuration, the REST API, the fail2ban connector, ActivityPub endpoints,
-the TUI, and known limitations.
+The sources are in [`docs/`](docs/).
 
 ## Status
 
