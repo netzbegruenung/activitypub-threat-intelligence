@@ -12,7 +12,9 @@ use pubsec_core::protocol::AllowlistEntry;
 use pubsec_core::{saturating_add, Behavior, EvidenceKind, EvidenceObject, ObservableType, Tlp};
 
 use crate::client;
+use crate::config::Feed;
 use crate::db;
+use crate::feeds;
 use crate::state::{AppState, Shared};
 
 /// Merge policy from the TOML file and the database (database wins).
@@ -44,6 +46,15 @@ pub async fn load_policy(
             weight: cfg.local_weight,
         },
     );
+    for f in &state.cfg.feed {
+        p.operators.insert(
+            (feeds::operator(&f.name), None),
+            OperatorPolicy {
+                trusted: true,
+                weight: f.weight,
+            },
+        );
+    }
     for o in &cfg.operator {
         p.operators.insert(
             (o.id.clone(), o.behavior),
@@ -115,6 +126,71 @@ impl LocalAllowlist {
                 && (bs.is_empty() || b.is_none_or(|b| bs.contains(&b)))
         })
     }
+
+    /// Whether the prefix `value` contains an allowlisted address or prefix.
+    fn inside(&self, ty: ObservableType, value: &str, b: Behavior) -> bool {
+        value.contains('/')
+            && self.entries.iter().any(|(t, v, bs, _)| {
+                *t == ty
+                    && normalize::covers(ty, value, v, false)
+                    && (bs.is_empty() || bs.contains(&b))
+            })
+    }
+}
+
+/// Entries of the configured feeds as evidence of the operators
+/// `feed:<name>`, last seen when the list was downloaded. Prefixes that
+/// contain an allowlisted value are left out: feeds may list short prefixes,
+/// and enforcement points would block the allowlisted value with them.
+fn feed_evidence(
+    feeds: &[Feed],
+    entries: Vec<db::FeedEntry>,
+    allow: &LocalAllowlist,
+) -> Vec<ScoredEvidence> {
+    let behaviors: HashMap<&str, Behavior> = feeds
+        .iter()
+        .map(|f| (f.name.as_str(), f.behavior))
+        .collect();
+    entries
+        .into_iter()
+        .filter_map(|e| {
+            let b = *behaviors.get(e.feed.as_str())?;
+            if allow.inside(e.observable_type, &e.observable_value, b) {
+                return None;
+            }
+            let operator = feeds::operator(&e.feed);
+            Some(ScoredEvidence {
+                object: EvidenceObject {
+                    kind: EvidenceKind::Sighting,
+                    id: format!("{operator}#{}", e.observable_value),
+                    attributed_to: operator.clone(),
+                    published: e.fetched,
+                    updated: None,
+                    // The lists are public.
+                    tlp: Tlp::Clear,
+                    summary: None,
+                    observable_type: Some(e.observable_type),
+                    observable_value: Some(e.observable_value),
+                    observed_behavior: vec![b],
+                    port: None,
+                    service: None,
+                    include_subdomains: None,
+                    valid_from: None,
+                    valid_until: None,
+                    confidence: None,
+                    infrastructure_types: Vec::new(),
+                    revoked: None,
+                    tag: Vec::new(),
+                    first_seen: Some(e.fetched),
+                    last_seen: Some(e.fetched),
+                    count: None,
+                    indicator_refs: Vec::new(),
+                    opinion: None,
+                },
+                operator,
+            })
+        })
+        .collect()
 }
 
 fn operator_of(map: &HashMap<String, (String, String)>, actor: &str) -> String {
@@ -237,13 +313,14 @@ pub async fn recompute(state: &AppState) -> anyhow::Result<usize> {
     let (policy, _) = load_policy(state).await?;
     let local_actor = state.urls.actor.clone();
     let org = state.urls.org.clone();
-    let (evidence, mut map, allow_db) = state
+    let (evidence, mut map, allow_db, feed_entries) = state
         .db
         .call(|c| {
             Ok((
                 db::live_evidence(c)?,
                 db::actor_operator_map(c)?,
                 db::list_allowlist(c)?,
+                db::list_feed_entries(c)?,
             ))
         })
         .await?;
@@ -272,8 +349,9 @@ pub async fn recompute(state: &AppState) -> anyhow::Result<usize> {
         .cloned()
         .collect();
 
-    let scored = score(live, &map);
+    let mut scored = score(live, &map);
     let allow = LocalAllowlist::new(state, &allow_db, now);
+    scored.extend(feed_evidence(&state.cfg.feed, feed_entries, &allow));
     let list = evaluate(&scored, &policy, &allow, now);
 
     // Review queue (Sections 7, 8, 10).

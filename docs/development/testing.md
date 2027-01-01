@@ -19,6 +19,11 @@ objects cannot be revived, foreign publishers are ignored), and
 
 ## pubsecd
 
+`crates/pubsecd/tests/feeds.rs`: downloaded block lists count towards the
+quorum with their weight, never become evidence, are replaced on every
+download, survive failed downloads until the Sighting TTL, and give way to
+the allowlist.
+
 `crates/pubsecd/tests/integration.rs`:
 
 - **Local pipeline:** the full path through the REST API, the batcher, the

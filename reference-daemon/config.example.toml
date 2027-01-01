@@ -141,3 +141,18 @@ weight = 1
 id = "https://partner.example.org/org"
 behavior = "smtp-spam"
 trusted = false
+
+# Public block lists downloaded by this node. They count towards k like a
+# trusted operator `feed:<name>`, but are used only locally and never
+# published. Check the terms of each list before you use it.
+# [[feed]]
+# name = "blocklist.de-ssh"
+# url = "https://lists.blocklist.de/lists/ssh.txt"
+# behavior = "ssh-bruteforce"
+# # 1 = needs a second source, 2 (= k) = lists on its own.
+# weight = 1
+# # Between 900 and 43200.
+# interval_secs = 3600
+# # Accept shorter prefixes than [policy] allows, for this list only.
+# min_v4_prefix = 24
+# min_v6_prefix = 48

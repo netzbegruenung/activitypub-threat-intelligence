@@ -86,6 +86,7 @@ nav:
       - Reverse proxy and TLS: deployment/reverse-proxy.md
       - Configure pubsecd: deployment/pubsecd.md
       - Federation and trust: deployment/federation.md
+      - Public block lists: deployment/feeds.md
       - Connectors: deployment/connectors.md
       - Several servers: deployment/multi-server.md
       - Running a hub: deployment/hub.md

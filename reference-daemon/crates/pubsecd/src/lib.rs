@@ -5,6 +5,7 @@
 //! - organisation-internal REST API ([`api`]),
 //! - control socket for the TUI ([`control`]),
 //! - effective-expiry engine ([`engine`]) on top of SQLite ([`db`]),
+//! - locally used public block lists ([`feeds`]),
 //! - optional audit log of changes to observables ([`audit`]).
 
 pub mod allowlist;
@@ -16,6 +17,7 @@ pub mod config;
 pub mod control;
 pub mod db;
 pub mod engine;
+pub mod feeds;
 pub mod httpsig;
 pub mod hub;
 pub mod inbox;
@@ -101,6 +103,7 @@ pub async fn start_with_listeners(
     tasks.push(tokio::spawn(publish::batch_loop(state.clone())));
     tasks.push(tokio::spawn(publish::delivery_loop(state.clone())));
     tasks.push(tokio::spawn(sync::sync_loop(state.clone())));
+    tasks.push(tokio::spawn(feeds::run(state.clone())));
 
     tracing::info!(
         actor = %state.urls.actor,
