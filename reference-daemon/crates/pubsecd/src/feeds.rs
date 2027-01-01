@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{bail, Context};
 use chrono::Utc;
 use pubsec_core::normalize::{self, NormError, NormPolicy};
+use pubsec_core::protocol::FeedInfo;
 use pubsec_core::ObservableType;
 
 use crate::client;
@@ -71,6 +72,16 @@ pub fn parse_list(text: &str, policy: &NormPolicy) -> Parsed {
 /// entries stay; they expire with the Sighting TTL of the behaviour.
 /// Returns the number of entries.
 pub async fn refresh(state: &AppState, feed: &Feed) -> anyhow::Result<usize> {
+    let result = download(state, feed).await;
+    let mut errors = state.feed_errors.lock().unwrap_or_else(|e| e.into_inner());
+    match &result {
+        Ok(_) => errors.remove(&feed.name),
+        Err(e) => errors.insert(feed.name.clone(), format!("{e:#}")),
+    };
+    result
+}
+
+async fn download(state: &AppState, feed: &Feed) -> anyhow::Result<usize> {
     let fetched = Utc::now();
     let text = client::get_text(state, feed.url.as_str()).await?;
     let mut policy = state.cfg.norm_policy();
@@ -99,6 +110,28 @@ pub async fn refresh(state: &AppState, feed: &Feed) -> anyhow::Result<usize> {
     state.recompute.notify_one();
     tracing::info!(feed = %feed.name, entries = n, skipped, invalid, "feed updated");
     Ok(n)
+}
+
+/// State of the configured feeds, for the control socket.
+pub async fn status(state: &AppState) -> anyhow::Result<Vec<FeedInfo>> {
+    let mut stored = state.db.call(|c| db::feed_stats(c)).await?;
+    let errors = state.feed_errors.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(state
+        .cfg
+        .feed
+        .iter()
+        .map(|f| {
+            let (fetched, entries) = stored.remove(&f.name).unzip();
+            FeedInfo {
+                name: f.name.clone(),
+                behavior: f.behavior,
+                weight: f.weight,
+                entries: entries.unwrap_or(0),
+                fetched,
+                last_error: errors.get(&f.name).cloned(),
+            }
+        })
+        .collect())
 }
 
 /// Drop stored lists that are no longer configured under this name and URL.

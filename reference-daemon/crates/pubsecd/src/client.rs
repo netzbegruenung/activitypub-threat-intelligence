@@ -100,7 +100,8 @@ async fn read_limited(mut resp: reqwest::Response, max: usize) -> anyhow::Result
 /// Plain GET of a text file. Unsigned, so that list providers do not learn
 /// which node is asking. Errors leave out the URL: it may hold an API key.
 pub async fn get_text(state: &AppState, url: &str) -> anyhow::Result<String> {
-    let u = check_url(state, url)?;
+    let u = check_url(state, url)
+        .map_err(|_| anyhow::anyhow!("URL not allowed: needs https and a public host"))?;
     let resp = state
         .http
         .get(u)

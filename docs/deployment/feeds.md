@@ -13,9 +13,10 @@ weight = 1
 interval_secs = 3600
 ```
 
-Validate the file with `pubsecd --check` and restart the daemon. The log line
-`feed updated` shows how many entries were loaded. In `pubsec-tui`, listed
-entries name `feed:<name>` among the supporting operators.
+Validate the file with `pubsecd --check` and restart the daemon. The
+**Status** tab of `pubsec-tui` shows the number of entries, the last download
+and any error of each list. On the **Active** tab, listed entries name
+`feed:<name>` among the supporting operators.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -50,6 +51,26 @@ further columns are ignored. Address ranges (`start end`) are not supported.
 Private and other special-purpose addresses are always skipped, and so are
 prefixes that are too short. Spamhaus DROP, for example, needs a smaller
 `min_v4_prefix`.
+
+## Lists of networks and fail2ban
+
+The `nftables` action of fail2ban 1.1.0 (Debian 13) creates its sets without
+`flags interval`. nftables then refuses every prefix, while
+`fail2ban-client status` still counts it as banned. On each host that
+enforces prefixes, create `/etc/fail2ban/action.d/nftables.local`:
+
+```ini
+[Definition]
+_nft_add_set = <nftables> add set <table_family> <table> <addr_set> \{ type <addr_type>\; flags interval\; auto-merge\; \}
+              <_nft_for_proto-<type>-iter>
+              <nftables> add rule <table_family> <table> <chain> %(rule_stat)s
+              <_nft_for_proto-<type>-done>
+```
+
+Restart fail2ban and check that prefixes appear in `nft list ruleset`.
+
+fail2ban adds bans one by one, so several thousand entries take from half a
+minute to a few minutes after each restart of fail2ban.
 
 ## Failures, removals and false positives
 

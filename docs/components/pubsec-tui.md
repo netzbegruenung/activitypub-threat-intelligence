@@ -43,7 +43,7 @@ cover it:
 
 | Tab | Actions |
 |---|---|
-| Status | Counters, queues, last recompute; TLP addressing overview. ++e++ set the default TLP and the AMBER recipient list |
+| Status | Counters, queues, last recompute; state of the [public block lists](../deployment/feeds.md), if any; TLP addressing overview. ++e++ set the default TLP and the AMBER recipient list |
 | Following | One row per known actor, named by its WebFinger handle `user@host`. The dimmed operator column names the operator the row belongs to and how many actors share it, because trust applies to all of them. ++a++ follow (`user@host` or URL), ++d++ unfollow (an actor that is only known is forgotten), ++s++ full resync (also refetches the actor document, e.g. a changed contact), ++i++ details with the full actor and operator ids, ++t++ toggle the trust of its operator, ++e++ set trusted/weight (operator default or per behaviour), ++c++ clear a policy, ++m++ override actor→operator mapping |
 | Followers | Named by handle as well. ++a++ approve, ++x++ reject or remove (needed for TLP:GREEN), ++i++ details |
 | Behaviours | ++e++ set `k` (number or `off`), T, M and the publish TLP per behaviour |

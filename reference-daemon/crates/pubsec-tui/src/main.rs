@@ -1193,8 +1193,17 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
-    let [status, tlp] = Layout::vertical([Constraint::Length(15), Constraint::Min(5)]).areas(area);
+    // Borders and header, if there is anything to show.
+    let rows = app.data.status.as_ref().map_or(0, |s| s.feeds.len() as u16);
+    let height = if rows == 0 { 0 } else { rows.saturating_add(3) };
+    let [status, feeds, tlp] = Layout::vertical([
+        Constraint::Length(15),
+        Constraint::Max(height),
+        Constraint::Min(0),
+    ])
+    .areas(area);
     draw_status(f, app, status);
+    draw_feeds(f, app, feeds);
     draw_tlp(f, app, tlp);
 }
 
@@ -1235,6 +1244,55 @@ fn draw_status(f: &mut Frame, app: &mut App, area: Rect) {
     ];
     f.render_widget(
         Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(" Status ")),
+        area,
+    );
+}
+
+/// Block lists downloaded by the daemon; nothing if none are configured.
+fn draw_feeds(f: &mut Frame, app: &App, area: Rect) {
+    let feeds = match &app.data.status {
+        Some(s) if !s.feeds.is_empty() => &s.feeds,
+        _ => return,
+    };
+    let rows = feeds.iter().map(|x| {
+        let state = match (&x.last_error, x.fetched) {
+            (Some(e), _) => Span::from(e.clone()).red(),
+            (None, Some(_)) => Span::from("ok").green(),
+            (None, None) => Span::from("not loaded yet").yellow(),
+        };
+        to_row(vec![
+            Span::from(x.name.clone()),
+            Span::from(x.behavior.as_str()),
+            Span::from(x.weight.to_string()),
+            Span::from(x.entries.to_string()),
+            Span::from(ago(x.fetched)),
+            state,
+        ])
+    });
+    let failing = feeds.iter().filter(|x| x.last_error.is_some()).count();
+    let title = match failing {
+        0 => format!(" Feeds ({}) ", feeds.len()),
+        n => format!(" Feeds ({}, {n} failing) ", feeds.len()),
+    };
+    let widths = [
+        Constraint::Percentage(25),
+        Constraint::Length(19),
+        Constraint::Length(7),
+        Constraint::Length(8),
+        Constraint::Length(9),
+        Constraint::Fill(1),
+    ];
+    f.render_widget(
+        Table::new(rows, widths)
+            .header(header_row(&[
+                "Feed",
+                "Behaviour",
+                "Weight",
+                "Entries",
+                "Updated",
+                "State",
+            ]))
+            .block(Block::default().borders(Borders::ALL).title(title)),
         area,
     );
 }
@@ -1846,6 +1904,7 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pubsec_core::Behavior;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -1901,6 +1960,74 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+
+    fn dashboard(feeds: Vec<FeedInfo>) -> String {
+        let mut app = App::new(Client::new("/nonexistent".into()));
+        app.tab = TABS.iter().position(|(t, _)| *t == Tab::Dashboard).unwrap();
+        app.data.status = Some(StatusInfo {
+            version: "1".into(),
+            actor_id: "https://a.example/actor".into(),
+            operator_id: "https://a.example/org".into(),
+            following: 0,
+            followers: 0,
+            pending_followers: 0,
+            evidence: 0,
+            active: 0,
+            flagged: 0,
+            review_open: 0,
+            pending_observations: 0,
+            delivery_queue: 0,
+            last_recompute: None,
+            feeds,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+        terminal.draw(|f| draw(f, &mut app)).unwrap();
+        let cells = terminal.backend().buffer().content.clone();
+        cells
+            .chunks(120)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    fn feed(name: &str, fetched: Option<DateTime<Utc>>, error: Option<&str>) -> FeedInfo {
+        FeedInfo {
+            name: name.into(),
+            behavior: Behavior::SshBruteforce,
+            weight: 1.0,
+            entries: if fetched.is_some() { 5121 } else { 0 },
+            fetched,
+            last_error: error.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn dashboard_shows_feed_state() {
+        let hour_ago = Some(Utc::now() - chrono::TimeDelta::hours(3));
+        let s = dashboard(vec![
+            feed("good", hour_ago, None),
+            feed("broken", hour_ago, Some("HTTP 503 Service Unavailable")),
+            feed("new", None, None),
+        ]);
+        let row = |name: &str| {
+            s.lines()
+                .find(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("{name}: {s}"))
+                .to_string()
+        };
+        assert!(s.contains("Feeds (3, 1 failing)"), "{s}");
+        let good = row("good");
+        for part in ["ssh-bruteforce", "5121", "3h ago", "ok"] {
+            assert!(good.contains(part), "{part}: {good}");
+        }
+        // The last list stays in use, so its age and size remain visible.
+        assert!(row("broken").contains("5121") && row("broken").contains("HTTP 503"));
+        assert!(row("new").contains("not loaded yet"));
+    }
+
+    #[test]
+    fn dashboard_without_feeds_has_no_feed_table() {
+        assert!(!dashboard(Vec::new()).contains("Feeds"));
     }
 
     #[test]

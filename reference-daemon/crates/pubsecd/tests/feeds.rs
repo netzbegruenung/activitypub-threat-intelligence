@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use axum::{routing::get, Router};
+use pubsec_core::protocol::{Reply, Request};
 use pubsecd::config::Config;
 use pubsecd::state::AppState;
 use pubsecd::{db, engine, feeds, keys::Keys};
@@ -73,6 +74,25 @@ fn feed(name: &str, url: &str, extra: &str) -> String {
     format!(
         "[[feed]]\nname = \"{name}\"\nurl = \"{url}\"\nbehavior = \"ssh-bruteforce\"\n{extra}\n"
     )
+}
+
+/// Ask the running daemon for its status over the control socket.
+async fn ctl_status(d: &pubsecd::Daemon) -> Reply {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let stream = tokio::net::UnixStream::connect(&d.state.cfg.control.socket)
+        .await
+        .unwrap();
+    let (r, mut w) = stream.into_split();
+    let mut line = serde_json::to_vec(&Request::Status).unwrap();
+    line.push(b'\n');
+    w.write_all(&line).await.unwrap();
+    let reply = BufReader::new(r)
+        .lines()
+        .next_line()
+        .await
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&reply).unwrap()
 }
 
 async fn refresh(s: &AppState, i: usize) -> anyhow::Result<usize> {
@@ -222,6 +242,58 @@ async fn feeds_removed_from_the_config_are_dropped() {
     assert_eq!(count(&s, "feed_entries").await, 0);
 }
 
+#[tokio::test]
+async fn status_reports_every_feed() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = ListServer::start("45.13.7.9\n45.13.7.10\n").await;
+    let s = state(
+        dir.path(),
+        &(feed("a", &srv.url, "weight = 2") + &feed("b", &srv.url, "")),
+    );
+    refresh(&s, 0).await.unwrap();
+    let st = feeds::status(&s).await.unwrap();
+    assert_eq!(st.len(), 2);
+    assert_eq!(
+        (st[0].name.as_str(), st[0].weight, st[0].entries),
+        ("a", 2.0, 2)
+    );
+    assert!(st[0].fetched.is_some() && st[0].last_error.is_none());
+    // Not downloaded yet.
+    assert_eq!((st[1].name.as_str(), st[1].entries), ("b", 0));
+    assert!(st[1].fetched.is_none() && st[1].last_error.is_none());
+}
+
+#[tokio::test]
+async fn status_shows_an_error_until_the_next_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = ListServer::start("45.13.7.9\n").await;
+    let s = state(dir.path(), &feed("a", &srv.url, ""));
+    refresh(&s, 0).await.unwrap();
+    let before = feeds::status(&s).await.unwrap()[0].fetched;
+
+    srv.set(503, "");
+    refresh(&s, 0).await.unwrap_err();
+    let st = feeds::status(&s).await.unwrap().remove(0);
+    assert!(st.last_error.unwrap().contains("503"));
+    assert_eq!((st.entries, st.fetched), (1, before));
+
+    srv.set(200, "45.13.7.9\n");
+    refresh(&s, 0).await.unwrap();
+    assert!(feeds::status(&s).await.unwrap()[0].last_error.is_none());
+}
+
+#[tokio::test]
+async fn errors_do_not_reveal_the_url() {
+    let dir = tempfile::tempdir().unwrap();
+    // Nothing listens on port 1.
+    let mut s = state(dir.path(), &feed("a", "http://127.0.0.1:1/?key=secret", ""));
+    let err = refresh(&s, 0).await.unwrap_err();
+    assert!(!format!("{err:#}").contains("secret"), "{err:#}");
+    s.cfg.federation.allow_private_addresses = false;
+    let err = refresh(&s, 0).await.unwrap_err();
+    assert!(!format!("{err:#}").contains("secret"), "{err:#}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_downloads_feeds_on_start() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,6 +308,10 @@ async fn daemon_downloads_feeds_on_start() {
             .await
             .unwrap();
         if n == 1 {
+            let Reply::Status(st) = ctl_status(&d).await else {
+                panic!("no status");
+            };
+            assert_eq!((st.feeds[0].name.as_str(), st.feeds[0].entries), ("a", 1));
             d.shutdown();
             return;
         }

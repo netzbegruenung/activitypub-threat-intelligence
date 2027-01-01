@@ -79,6 +79,8 @@ pub struct AppState {
     /// Wake the delivery task.
     pub deliver_now: Notify,
     pub last_recompute: Mutex<Option<DateTime<Utc>>>,
+    /// Feeds whose latest download failed, with the reason.
+    pub feed_errors: Mutex<HashMap<String, String>>,
     /// Serialises hub-mode follow-back and withdrawal for connecting nodes.
     pub hub_lock: tokio::sync::Mutex<()>,
     /// Serialises the background re-fetches of `Announce`d objects.
@@ -111,6 +113,7 @@ impl AppState {
             sync_now: Notify::new(),
             deliver_now: Notify::new(),
             last_recompute: Mutex::new(None),
+            feed_errors: Mutex::new(HashMap::new()),
             hub_lock: tokio::sync::Mutex::new(()),
             announce_lock: tokio::sync::Mutex::new(()),
             rate: Mutex::new(HashMap::new()),

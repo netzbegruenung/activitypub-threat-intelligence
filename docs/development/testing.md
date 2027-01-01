@@ -21,8 +21,8 @@ objects cannot be revived, foreign publishers are ignored), and
 
 `crates/pubsecd/tests/feeds.rs`: downloaded block lists count towards the
 quorum with their weight, never become evidence, are replaced on every
-download, survive failed downloads until the Sighting TTL, and give way to
-the allowlist.
+download, survive failed downloads until the Sighting TTL, give way to the
+allowlist, and report their state over the control socket.
 
 `crates/pubsecd/tests/integration.rs`:
 

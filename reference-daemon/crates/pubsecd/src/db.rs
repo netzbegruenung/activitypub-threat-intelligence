@@ -1859,6 +1859,20 @@ pub fn feed_fetched(c: &Connection, name: &str) -> anyhow::Result<Option<DateTim
     )
 }
 
+/// Last download and number of entries per stored feed.
+pub fn feed_stats(c: &Connection) -> anyhow::Result<HashMap<String, (DateTime<Utc>, u64)>> {
+    let mut stmt = c.prepare(
+        "SELECT name, fetched, (SELECT COUNT(*) FROM feed_entries WHERE feed = name) FROM feeds",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            let fetched = parse_ts(&r.get::<_, String>(1)?);
+            Ok((r.get(0)?, (fetched, r.get::<_, i64>(2)? as u64)))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
 /// Delete all feeds except those with the given (name, URL).
 pub fn prune_feeds(c: &Connection, keep: &[(String, String)]) -> anyhow::Result<()> {
     let stored: Vec<(String, String)> = c
