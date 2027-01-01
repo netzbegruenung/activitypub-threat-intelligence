@@ -3,7 +3,7 @@
 //! All timestamps are stored as RFC 3339 UTC strings with millisecond
 //! precision so that lexicographic order equals chronological order.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -244,6 +244,21 @@ CREATE TABLE observation_sources (
     sighting_id TEXT,
     PRIMARY KEY (observable_type, observable_value, behavior, token_name)
 );
+"#,
+    r#"
+-- Downloaded block lists. Kept apart from evidence: entries are never
+-- published, and each download replaces the previous one.
+CREATE TABLE feeds (
+    name TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    fetched TEXT NOT NULL
+);
+CREATE TABLE feed_entries (
+    feed TEXT NOT NULL REFERENCES feeds(name) ON DELETE CASCADE,
+    observable_type TEXT NOT NULL,
+    observable_value TEXT NOT NULL,
+    PRIMARY KEY (feed, observable_type, observable_value)
+) WITHOUT ROWID;
 "#,
 ];
 
@@ -1804,6 +1819,98 @@ pub fn count_open_review(c: &Connection) -> anyhow::Result<u64> {
         [],
         |r| r.get::<_, i64>(0),
     )? as u64)
+}
+
+// ------------------------------------------------------------------- feeds
+
+pub fn replace_feed(
+    c: &mut Connection,
+    name: &str,
+    url: &str,
+    fetched: DateTime<Utc>,
+    entries: &BTreeSet<(ObservableType, String)>,
+) -> anyhow::Result<()> {
+    let tx = c.transaction()?;
+    tx.execute(
+        "INSERT INTO feeds (name, url, fetched) VALUES (?1, ?2, ?3)
+         ON CONFLICT(name) DO UPDATE SET url = excluded.url, fetched = excluded.fetched",
+        params![name, url, ts(fetched)],
+    )?;
+    tx.execute("DELETE FROM feed_entries WHERE feed = ?1", [name])?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO feed_entries (feed, observable_type, observable_value)
+             VALUES (?1, ?2, ?3)",
+        )?;
+        for (ty, value) in entries {
+            stmt.execute(params![name, ty.as_str(), value])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn feed_fetched(c: &Connection, name: &str) -> anyhow::Result<Option<DateTime<Utc>>> {
+    Ok(
+        c.query_row("SELECT fetched FROM feeds WHERE name = ?1", [name], |r| {
+            Ok(parse_ts(&r.get::<_, String>(0)?))
+        })
+        .optional()?,
+    )
+}
+
+/// Last download and number of entries per stored feed.
+pub fn feed_stats(c: &Connection) -> anyhow::Result<HashMap<String, (DateTime<Utc>, u64)>> {
+    let mut stmt = c.prepare(
+        "SELECT name, fetched, (SELECT COUNT(*) FROM feed_entries WHERE feed = name) FROM feeds",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            let fetched = parse_ts(&r.get::<_, String>(1)?);
+            Ok((r.get(0)?, (fetched, r.get::<_, i64>(2)? as u64)))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// Delete all feeds except those with the given (name, URL).
+pub fn prune_feeds(c: &Connection, keep: &[(String, String)]) -> anyhow::Result<()> {
+    let stored: Vec<(String, String)> = c
+        .prepare("SELECT name, url FROM feeds")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for feed in stored.iter().filter(|f| !keep.contains(f)) {
+        c.execute("DELETE FROM feeds WHERE name = ?1", [&feed.0])?;
+    }
+    Ok(())
+}
+
+pub struct FeedEntry {
+    pub feed: String,
+    pub fetched: DateTime<Utc>,
+    pub observable_type: ObservableType,
+    pub observable_value: String,
+}
+
+pub fn list_feed_entries(c: &Connection) -> anyhow::Result<Vec<FeedEntry>> {
+    let mut stmt = c.prepare(
+        "SELECT e.feed, f.fetched, e.observable_type, e.observable_value
+         FROM feed_entries e JOIN feeds f ON f.name = e.feed",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(FeedEntry {
+                feed: r.get(0)?,
+                fetched: parse_ts(&r.get::<_, String>(1)?),
+                observable_type: r
+                    .get::<_, String>(2)?
+                    .parse()
+                    .unwrap_or(ObservableType::Unknown),
+                observable_value: r.get(3)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
 }
 
 // ------------------------------------------------------------------ active

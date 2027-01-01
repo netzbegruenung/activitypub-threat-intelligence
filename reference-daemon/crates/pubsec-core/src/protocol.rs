@@ -152,6 +152,22 @@ pub struct StatusInfo {
     pub pending_observations: u64,
     pub delivery_queue: u64,
     pub last_recompute: Option<DateTime<Utc>>,
+    /// Configured block lists; absent in replies of older daemons.
+    #[serde(default)]
+    pub feeds: Vec<FeedInfo>,
+}
+
+/// State of a block list downloaded by the daemon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedInfo {
+    pub name: String,
+    pub behavior: Behavior,
+    pub weight: f64,
+    pub entries: u64,
+    /// Last successful download.
+    pub fetched: Option<DateTime<Utc>>,
+    /// Why the latest download failed, if it did.
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

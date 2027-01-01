@@ -97,6 +97,25 @@ async fn read_limited(mut resp: reqwest::Response, max: usize) -> anyhow::Result
     Ok(body)
 }
 
+/// Plain GET of a text file. Unsigned, so that list providers do not learn
+/// which node is asking. Errors leave out the URL: it may hold an API key.
+pub async fn get_text(state: &AppState, url: &str) -> anyhow::Result<String> {
+    let u = check_url(state, url)
+        .map_err(|_| anyhow::anyhow!("URL not allowed: needs https and a public host"))?;
+    let resp = state
+        .http
+        .get(u)
+        .send()
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    let status = resp.status();
+    if !status.is_success() {
+        bail!("HTTP {status}");
+    }
+    let body = read_limited(resp, MAX_RESPONSE).await?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
 /// GET with an HTTP signature (signed fetch, Section 3.1).
 pub async fn signed_get(state: &AppState, url: &str) -> anyhow::Result<Value> {
     let u = check_url(state, url)?;

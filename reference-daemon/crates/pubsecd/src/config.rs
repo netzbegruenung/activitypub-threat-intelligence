@@ -3,7 +3,7 @@
 //! The file holds bootstrap settings and policy defaults. Policy changed at
 //! runtime through the TUI is stored in the database and takes precedence.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +30,8 @@ pub struct Config {
     pub policy: Policy,
     #[serde(default)]
     pub audit: AuditConfig,
+    #[serde(default)]
+    pub feed: Vec<Feed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -264,6 +266,65 @@ impl Default for Policy {
     }
 }
 
+/// A block list downloaded by this node and used only locally.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Feed {
+    /// Short unique name; the list acts as operator `feed:<name>`.
+    pub name: String,
+    pub url: Url,
+    /// Behaviour assigned to every entry of the list.
+    #[serde(deserialize_with = "strict_behavior")]
+    pub behavior: Behavior,
+    /// Weight towards the quorum k; lists are always trusted.
+    #[serde(default = "one")]
+    pub weight: f64,
+    #[serde(default = "default_feed_interval")]
+    pub interval_secs: u64,
+    /// Override `policy.min_v4_prefix` / `min_v6_prefix` for this list.
+    pub min_v4_prefix: Option<u8>,
+    pub min_v6_prefix: Option<u8>,
+}
+
+impl Feed {
+    fn validate(&self, allow_http: bool) -> anyhow::Result<()> {
+        let valid = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-');
+        if self.name.is_empty() || !self.name.bytes().all(valid) {
+            bail!("feed name must be [A-Za-z0-9._-]+");
+        }
+        match self.url.scheme() {
+            "https" => {}
+            "http" if allow_http => {}
+            _ => bail!("url must use https (http needs federation.allow_http)"),
+        }
+        if !self.weight.is_finite() || self.weight < 0.0 {
+            bail!("weight must be >= 0");
+        }
+        // At most half the shortest default Sighting TTL (one day), so that
+        // entries do not expire between two downloads.
+        if !(900..=43_200).contains(&self.interval_secs) {
+            bail!("interval_secs must be between 900 and 43200");
+        }
+        if self.min_v4_prefix.is_some_and(|p| !(8..=32).contains(&p)) {
+            bail!("min_v4_prefix must be between 8 and 32");
+        }
+        if self.min_v6_prefix.is_some_and(|p| !(16..=128).contains(&p)) {
+            bail!("min_v6_prefix must be between 16 and 128");
+        }
+        Ok(())
+    }
+}
+
+/// `Behavior` maps unknown values to `other`; in the config that is a typo.
+fn strict_behavior<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Behavior, D::Error> {
+    String::deserialize(d)?
+        .parse()
+        .map_err(serde::de::Error::custom)
+}
+
+fn default_feed_interval() -> u64 {
+    3600
+}
 fn default_username() -> String {
     "feed".into()
 }
@@ -338,6 +399,14 @@ impl Config {
             }
             if bc.tlp == Some(Tlp::Red) {
                 bail!("policy.behavior.{b}.tlp must not be red");
+            }
+        }
+        let mut names = BTreeSet::new();
+        for f in &self.feed {
+            f.validate(self.federation.allow_http)
+                .with_context(|| format!("feed `{}`", f.name))?;
+            if !names.insert(&f.name) {
+                bail!("duplicate feed name `{}`", f.name);
             }
         }
         u32::from_str_radix(self.control.mode.trim_start_matches("0o"), 8)
@@ -442,6 +511,47 @@ k = 1
             assert!(base.contains(from), "{from}");
             let err = Config::parse(&base.replace(from, to)).unwrap_err();
             assert!(format!("{err:#}").contains("must be"), "{err:#}");
+        }
+    }
+
+    fn with_feed(feed: &str) -> anyhow::Result<Config> {
+        Config::parse(&format!(
+            "{}\n[[feed]]\n{feed}\n",
+            include_str!("../../../config.example.toml")
+        ))
+    }
+
+    #[test]
+    fn feed_defaults() {
+        let cfg = with_feed(
+            "name = \"x\"\nurl = \"https://lists.example.net/a.txt\"\nbehavior = \"scan\"",
+        )
+        .unwrap();
+        let f = cfg.feed.last().unwrap();
+        assert_eq!((f.weight, f.interval_secs), (1.0, 3600));
+    }
+
+    #[test]
+    fn bad_feeds_rejected() {
+        let ok = "name = \"x\"\nurl = \"https://lists.example.net/a.txt\"\nbehavior = \"scan\"\n";
+        for (feed, want) in [
+            (ok.replace("\"x\"", "\"a b\""), "feed name"),
+            (ok.replace("\"x\"", "\"\""), "feed name"),
+            (format!("{ok}[[feed]]\n{ok}"), "duplicate"),
+            (ok.replace("https:", "http:"), "http"),
+            (ok.replace("https:", "file:"), "http"),
+            (ok.replace("scan", "scann"), "unknown behaviour"),
+            (format!("{ok}weight = -1"), "weight"),
+            (format!("{ok}weight = nan"), "weight"),
+            (format!("{ok}interval_secs = 60"), "interval_secs"),
+            (format!("{ok}interval_secs = 86400"), "interval_secs"),
+            (format!("{ok}min_v4_prefix = 7"), "min_v4_prefix"),
+            (format!("{ok}min_v4_prefix = 33"), "min_v4_prefix"),
+            (format!("{ok}min_v6_prefix = 15"), "min_v6_prefix"),
+            (format!("{ok}min_v6_prefix = 129"), "min_v6_prefix"),
+        ] {
+            let err = with_feed(&feed).expect_err(&feed);
+            assert!(format!("{err:#}").contains(want), "{feed}: {err:#}");
         }
     }
 }

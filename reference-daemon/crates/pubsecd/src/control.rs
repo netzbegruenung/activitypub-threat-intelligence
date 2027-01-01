@@ -20,6 +20,7 @@ use crate::audit::Origin;
 use crate::client;
 use crate::db;
 use crate::engine;
+use crate::feeds;
 use crate::hub;
 use crate::inbox;
 use crate::publish;
@@ -375,6 +376,7 @@ async fn status(state: &AppState) -> anyhow::Result<StatusInfo> {
         .unwrap_or_else(|e| e.into_inner());
     let actor_id = state.urls.actor.clone();
     let operator_id = state.urls.org.clone();
+    let feeds = feeds::status(state).await?;
     state
         .db
         .call(move |c| {
@@ -394,6 +396,7 @@ async fn status(state: &AppState) -> anyhow::Result<StatusInfo> {
                 pending_observations: db::count_pending_observations(c)?,
                 delivery_queue: db::count_deliveries(c)?,
                 last_recompute,
+                feeds,
             })
         })
         .await

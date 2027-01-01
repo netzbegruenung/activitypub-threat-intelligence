@@ -73,6 +73,12 @@ The full annotated file is in the
 
 Each step can be traced in the [audit log](../reference/audit-log.md).
 
+## Public block lists
+
+With `[[feed]]` entries, the daemon downloads public block lists and counts
+each one as a trusted operator. They are used only locally and never
+published. See [Public block lists](../deployment/feeds.md).
+
 ## Hub mode
 
 With `auto_follow_back`, `max_ingest_tlp = "clear"` and
